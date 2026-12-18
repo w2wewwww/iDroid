@@ -1845,11 +1845,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     /** When a touch sample was taken, on the monotonic clock: what iOS takes a finger's speed from. */
-    private static long timeOf(MotionEvent e) {
+    static long timeOf(MotionEvent e) {
         return android.os.Build.VERSION.SDK_INT >= 34 ? e.getEventTimeNanos() : e.getEventTime() * 1000000L;
     }
 
-    private static long timeOf(MotionEvent e, int h) {
+    static long timeOf(MotionEvent e, int h) {
         return android.os.Build.VERSION.SDK_INT >= 34 ? e.getHistoricalEventTimeNanos(h) : e.getHistoricalEventTime(h) * 1000000L;
     }
 
