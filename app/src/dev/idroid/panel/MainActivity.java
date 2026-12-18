@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private MicLink mic;
     private final BluetoothPower bluetooth = new BluetoothPower(this);
     private MotionLink motionLink;
+    private DuoHinge duoHinge;  // an iPhone Duo's: the foldable's own hinge
     private AudioLink sound;
     private CameraLink camera;
     private HapticLink haptics;         // iOS's haptics, for this device's motor
@@ -57,13 +58,6 @@ public final class MainActivity extends Activity {
     private DisplayManager displayManager;
     private android.os.PowerManager powerManager;
     private Object thermalListener;
-    private boolean powerSave;
-    private int thermalStatus;
-    private boolean hasSyncedRefresh;
-    private int lastRefreshDisplayId;
-    private float lastRefreshModeHz;
-    private float lastRefreshLiveHz;
-    private boolean lastRefreshCapped;
     private int lastDisplayRotationState = -1;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { }
@@ -105,15 +99,7 @@ public final class MainActivity extends Activity {
     @android.annotation.TargetApi(29)
     private void registerThermalListener() {
         if (powerManager == null) return;
-        android.os.PowerManager.OnThermalStatusChangedListener l =
-                new android.os.PowerManager.OnThermalStatusChangedListener() {
-                    @Override
-                    public void onThermalStatusChanged(int status) {
-                        if (thermalListener != this) return;
-                        thermalStatus = status;
-                        syncDisplayRefreshRate();
-                    }
-                };
+        android.os.PowerManager.OnThermalStatusChangedListener l = status -> syncDisplayRefreshRate();
         powerManager.addThermalStatusListener(getMainExecutor(), l);
         thermalListener = l;
     }
@@ -128,22 +114,15 @@ public final class MainActivity extends Activity {
     }
 
     @android.annotation.TargetApi(29)
-    private int currentThermalStatus() {
-        return powerManager != null ? powerManager.getCurrentThermalStatus() : 0;
-    }
-
-    @android.annotation.TargetApi(29)
     private boolean isThermallyThrottled() {
-        return thermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE;
-    }
-
-    private void refreshPowerState() {
-        powerSave = powerManager != null && powerManager.isPowerSaveMode();
-        thermalStatus = Build.VERSION.SDK_INT >= 29 ? currentThermalStatus() : 0;
+        return powerManager != null
+                && powerManager.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE;
     }
 
     private boolean isDisplayRateCapped() {
-        return powerSave || (Build.VERSION.SDK_INT >= 29 && isThermallyThrottled());
+        if (powerManager == null) return false;
+        return powerManager.isPowerSaveMode()
+                || (Build.VERSION.SDK_INT >= 29 && isThermallyThrottled());
     }
 
     @SuppressWarnings("deprecation")
@@ -171,23 +150,9 @@ public final class MainActivity extends Activity {
         android.view.Display.Mode mode = d.getMode();
         float modeHz = mode != null ? mode.getRefreshRate() : 0f;
         float liveHz = d.getRefreshRate();
-        if (!(modeHz > 0f || liveHz > 0f)) return;
-        int displayId = d.getDisplayId();
-        boolean capped = isDisplayRateCapped();
-        boolean unchanged = hasSyncedRefresh
-                && displayId == lastRefreshDisplayId
-                && Float.floatToIntBits(modeHz) == Float.floatToIntBits(lastRefreshModeHz)
-                && Float.floatToIntBits(liveHz) == Float.floatToIntBits(lastRefreshLiveHz)
-                && capped == lastRefreshCapped;
-        // Re-check native frame flow when uncapped and liveHz is a valid rate below modeHz,
-        // since silent vendor caps can start while idle and only latch once frames flow.
-        if (unchanged && (capped || !(modeHz > 0f && liveHz >= 30f && liveHz < modeHz))) return;
-        hasSyncedRefresh = true;
-        lastRefreshDisplayId = displayId;
-        lastRefreshModeHz = modeHz;
-        lastRefreshLiveHz = liveHz;
-        lastRefreshCapped = capped;
-        DisplayLink.displayRefreshRate(displayId, modeHz, liveHz, capped);
+        if (modeHz > 0f || liveHz > 0f) {
+            DisplayLink.displayRefreshRate(d.getDisplayId(), modeHz, liveHz, isDisplayRateCapped());
+        }
     }
 
     private Kernel.EndListener end;  // Kernel.onEnd while this activity is the one
@@ -241,7 +206,7 @@ public final class MainActivity extends Activity {
     }
 
     private MacControls newMacControls() {
-        MacControls controls = new MacControls(this, () -> link, () -> GuestClipboard.macMenu(this));
+        MacControls controls = new MacControls(this, () -> link);
         if (macExternal != null) controls.setOnExternalToggle(macExternal::toggle);
         controls.setOnBarChange(() -> syncPerformanceOverlay(isInPictureInPictureMode()));
         return controls;
@@ -399,10 +364,8 @@ public final class MainActivity extends Activity {
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
         if (!watch) Installer.recover(this);
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
-        if (device == Device.PHONE) {
-            quickActions = new GuestQuickActions(this, panel);
-            bootHelp = new BootHelp(this);
-        }
+        if (device.iphone()) quickActions = new GuestQuickActions(this, panel);
+        if (device == Device.PHONE) bootHelp = new BootHelp(this);
         if (savedInstanceState == null) handleQuickActions(getIntent());
         else pendingQuickActions = savedInstanceState.getBoolean("pending_quick_actions", false);
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
@@ -691,7 +654,7 @@ public final class MainActivity extends Activity {
      * reveal Android's bar instead (three-button navigation, or gestures on some devices).
      */
     private boolean keepsNavigationBar() {
-        return Build.VERSION.SDK_INT >= 30 && Device.current(this) == Device.PHONE
+        return Build.VERSION.SDK_INT >= 30 && Device.current(this).iphone()
                 && getSharedPreferences("panel", MODE_PRIVATE).getBoolean(NAV_BAR, false);
     }
 
@@ -801,7 +764,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean wantsPip() {
-        return Device.current(this) == Device.PHONE && getSharedPreferences("panel", MODE_PRIVATE).getBoolean(PIP, false);
+        return Device.current(this).iphone() && getSharedPreferences("panel", MODE_PRIVATE).getBoolean(PIP, false);
     }
 
     // Use the displayed panel, excluding any letterboxing. The guest keeps its boot geometry.
@@ -911,12 +874,31 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * An iPhone Duo shows the panel its hinge says (DuoDisplay): the foldable's hinge angle
+     * (DuoHinge), kept on the side of the screen in use, or without the sensor the screen in use
+     * alone, flat for the unfolded screen and shut for the folded one. iOS moves to the inner
+     * panel or the outer one by itself as the phone opens or closes.
+     */
+    private void followDuoFold() {
+        if (link == null || Device.current(this) != Device.DUO) return;
+        tellDuoHinge();
+        link.retellQuarterTurns();
+    }
+
+    private void tellDuoHinge() {
+        if (link == null) return;
+        boolean inner = DuoDisplay.wantsInner(this);
+        link.hinge(duoHinge != null ? duoHinge.told(inner) : inner ? 180f : 0f, inner);
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (link != null) link.refreshDisplayRotation();
         if (motionLink != null) motionLink.refreshDisplay(this);
         syncMacDisplay();
+        followDuoFold();
         if (newConfig.densityDpi != lastDensityDpi) {
             lastDensityDpi = newConfig.densityDpi;
             if (panel != null) panel.onDensityChanged();
@@ -965,7 +947,7 @@ public final class MainActivity extends Activity {
         refreshPowerState();
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncMacDisplay();
-        syncDisplayRefreshRate();
+        followDuoFold();
         if (quickActions != null) quickActions.setActive(!isInPictureInPictureMode());
         if (mic != null) mic.focus(hasWindowFocus() && !isInPictureInPictureMode());
         if (mac && panel != null) panel.reloadMacPrefs();
@@ -1044,15 +1026,15 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (Device.current(this) == Device.DUO) {
+            if (duoHinge == null) duoHinge = new DuoHinge(this, this::tellDuoHinge);
+            duoHinge.start();
+        }
         if (displayManager != null) {
             if (Build.VERSION.SDK_INT >= 36) registerDisplayListenerApi36();
             else displayManager.registerDisplayListener(displayListener, volumeHandler);
         }
         if (Build.VERSION.SDK_INT >= 29) registerThermalListener();
-        android.content.IntentFilter powerSaveFilter = new android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerSaveMode, powerSaveFilter, android.content.Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(powerSaveMode, powerSaveFilter);
-        refreshPowerState();
         if (orientationLock != null) orientationLock.start();
         android.view.Display startDisplay = currentDisplay();
         lastDisplayRotationState = displayRotationState(startDisplay);
@@ -1126,6 +1108,9 @@ public final class MainActivity extends Activity {
         android.content.IntentFilter ringer = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(ringerMode, ringer, android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(ringerMode, ringer);
+        android.content.IntentFilter powerSave = new android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerSaveMode, powerSave, android.content.Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(powerSaveMode, powerSave);
         if (macExternal != null) macExternal.start();
         if (Device.current(this) == Device.PHONE) motionLink = MotionLink.start(this);
         if (Device.current(this).ios()) LocationLink.start(this);  // while iDroid is in front (where the permission is granted)
@@ -1167,7 +1152,6 @@ public final class MainActivity extends Activity {
     private final android.content.BroadcastReceiver powerSaveMode = new android.content.BroadcastReceiver() {
         @Override
         public void onReceive(android.content.Context context, android.content.Intent intent) {
-            powerSave = powerManager != null && powerManager.isPowerSaveMode();
             syncDisplayRefreshRate();
         }
     };
@@ -1369,6 +1353,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) unregisterThermalListener();
         lastDisplayRotationState = -1;
         if (orientationLock != null) orientationLock.stop();
+        if (duoHinge != null) duoHinge.stop();
         if (camera != null) camera.pause();
         if (haptics != null) { haptics.close(); haptics = null; }
         volumeHandler.removeCallbacks(volumePoll);

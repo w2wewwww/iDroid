@@ -6,11 +6,9 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/auxv.h>
-#include <sys/random.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
-#include <pthread.h>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -76,12 +74,6 @@ struct timeval32x { int64_t sec; int32_t usec; int32_t pad; };
 timeval32x g_boottime;
 const timeval32x kZeroTimeval{};
 
-char g_boot_session_uuid[37];
-
-const char* boot_session_uuid() {
-  return g_boot_session_uuid;
-}
-
 const Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
     {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
@@ -92,7 +84,6 @@ const Entry kEntries[] = {
     {"kern.maxvnodes", {1, 5}, [] { return i32(150000); }},
     {"kern.maxproc", {1, 6}, [] { return i32(2000); }},
     {"kern.maxfiles", {1, 7}, [] { return i32(150000); }},
-    {"kern.ipc.maxsockbuf", {0}, [] { return i32(d::kSbMax); }},
     {"kern.argmax", {1, 8}, [] { return i32(1048576); }},
     {"kern.securelevel", {1, 9}, [] { return i32(0); }},
     {"kern.hostname", {1, 10}, [] { return str(loader::is_macos() ? "Mac" : identity::get().hostname); }},
@@ -118,7 +109,7 @@ const Entry kEntries[] = {
     {"kern.num_threads", {0}, [] { return i32(20480); }},
     {"kern.wq_max_threads", {0}, [] { return i32(512); }},
     {"kern.uuid", {0}, [] { return str("2E2AB47B-9C29-3D5B-9F11-2F6E6C2C1A27"); }},
-    {"kern.bootsessionuuid", {0}, [] { return str(boot_session_uuid()); }},
+    {"kern.bootsessionuuid", {0}, [] { return str("6F1B2B7C-34A4-4E0C-9B0A-1D4D8E2A9C10"); }},
     {"kern.osvariant_status", {0}, [] { return i64(0); }},
     {"kern.dyld_system_flags", {0}, [] { return i64(0); }},
     {"kern.monotonicclock", {0}, [] { return i32(1); }},
@@ -134,7 +125,7 @@ const Entry kEntries[] = {
     {"kern.exclaves_relaxed_requirements", {0}, [] { return i32(1); }},
     {"kern.initproc_spawned", {0}, [] { return i32(1); }},
     {"kern.minimalboot", {0}, [] { return i32(0); }},
-    {"kern.bootargs", {0}, [] { return str(""); }},
+    {"kern.bootargs", {0}, [] { return str(identity::get().boot_args); }},
     {"kern.osbuildconfig", {0}, [] { return str("user"); }},
     {"kern.dyld_flags", {0}, [] { return i64(0); }},
     {"hw.osenvironment", {0}, [] { return str(""); }},
@@ -163,7 +154,7 @@ const Entry kEntries[] = {
     {"hw.logicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu_max", {0}, [] { return i32(ncpu()); }},
     {"hw.cputype", {0}, [] { return i32(0x0100000C); }},
-    {"hw.cpusubtype", {0}, [] { return i32(2); }},
+    {"hw.cpusubtype", {0}, [] { return i32(static_cast<int32_t>(identity::get().cpu_subtype)); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
     {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(loader::is_macos() ? 0x1b588bb3u : 0xda33d83du)); }},
     {"hw.cpusubfamily", {0}, [] { return i32(2); }},
@@ -346,6 +337,39 @@ constexpr int kResolve4Oid = 0x1fff;  // net.idroid.resolve4 (bypassing g_dyn)
 constexpr int kProcCpuType = 0x1ffe;  // sysctl.proc_cputype, optionally followed by a guest PID
 constexpr char kProcCpuTypeName[] = "sysctl.proc_cputype";
 constexpr char kResolve4Name[] = "net.idroid.resolve4";
+constexpr char kGradeCpuTypeName[] = "kern.grade_cputype";
+constexpr int kGradeCpuType = 0x1ffc;  // its OID (sysctl.name2oid), as libc's sysctlbyname asks
+
+// kern.grade_cputype: newp is a {cpu_type_t, cpu_subtype_t} pair, oldp an int, the grade the
+// kernel would give a Mach-O of that architecture when it picks a slice to exec (0: it does not
+// run here; the higher, the better). libdyld asks it for each slice of /usr/lib/dyld to know the
+// architectures a process can be launched as, and installd from those which apps are
+// compatible: without an answer an arm64e_x1 firmware (an iPhone Duo's) has nothing runnable.
+// Answered there only: the other firmwares ran without it, as they are.
+bool grades_cputype() { return identity::get().cpu_subtype == 12; }
+
+Sys grade_cputype(uint64_t oldp, uint64_t oldlenp, uint64_t newp, uint64_t newlen) {
+  if (!newp || newlen < 8) return Sys::fail(d::EINVAL_);
+  int32_t pair[2];
+  memcpy(pair, reinterpret_cast<const void*>(newp), sizeof pair);
+  const uint32_t subtype = static_cast<uint32_t>(pair[1]) & 0x00ffffffu;  // less CPU_SUBTYPE_MASK
+  int32_t grade = 0;
+  if (pair[0] == 0x0100000C) {  // CPU_TYPE_ARM64
+    if (subtype == 0 || subtype == 1) grade = 1;      // arm64, arm64v8
+    else if (subtype == 2) grade = 2;                 // arm64e
+    else if (subtype == 12) grade = 3;  // arm64e_x1
+  }
+  if (!oldlenp) return Sys::ok();
+  uint64_t cap;
+  memcpy(&cap, reinterpret_cast<const void*>(oldlenp), 8);
+  if (oldp) {
+    if (cap < sizeof grade) return Sys::fail(d::ENOMEM_);
+    memcpy(reinterpret_cast<void*>(oldp), &grade, sizeof grade);
+  }
+  uint64_t l = sizeof grade;
+  memcpy(reinterpret_cast<void*>(oldlenp), &l, 8);
+  return Sys::ok();
+}
 
 Sys read_proc_cputype(int32_t target, uint64_t oldp, uint64_t oldlenp, uint64_t newp) {
   if (newp) return Sys::fail(d::EPERM_);
@@ -360,6 +384,18 @@ constexpr int kDns4Oid = 0x1ffa;  // net.idroid.dns4 (bypassing g_dyn)
 constexpr char kDns4Name[] = "net.idroid.dns4";
 constexpr char kMotionName[] = "net.idroid.motion";
 constexpr int kMotionOid = 0x1ffb;
+
+// The OIDs answered here before g_dyn: each its own, or the first in sysctl()'s order answers the
+// others' too (net.idroid.dns4's took kern.grade_cputype's, and an iPhone Duo's apps all "needed
+// to be updated").
+constexpr bool distinct_oids() {
+  constexpr int oids[] = {kLocationWaitOid, kLocationOid, kResolve4Oid, kProcCpuType, kGradeCpuType, kDns4Oid, kMotionOid};
+  for (int i = 0; i < 7; ++i)
+    for (int j = i + 1; j < 7; ++j)
+      if (oids[i] == oids[j]) return false;
+  return true;
+}
+static_assert(distinct_oids(), "two of iDroid's sysctl OIDs are the same");
 
 // One foreground sample, shared by the motion and heading callbacks in the app.
 Sys motion_value(const uint64_t* a) {
@@ -394,23 +430,8 @@ constexpr char kLocationWaitName[] = "net.idroid.location.wait";
 // Whether this process's program may read net.idroid.location: its signature carries
 // sensors::kReaderEntitlement. Asked again only after an exec has put another program here.
 bool location_reader() {
-  static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
   static char checked[sizeof g_exe_path];
   static bool allowed;
-  static bool atfork_registered = []() {
-    pthread_atfork(nullptr, nullptr, []() {
-      pthread_mutex_init(&mu, nullptr);
-      checked[0] = 0;
-      allowed = false;
-    });
-    return true;
-  }();
-  (void)atfork_registered;
-  pthread_mutex_lock(&mu);
-  struct Unlock {
-    pthread_mutex_t* m;
-    ~Unlock() { pthread_mutex_unlock(m); }
-  } guard{&mu};
   if (strcmp(checked, g_exe_path) != 0) {
     char value[8];
     allowed = trap::entitlement(g_exe_path, sensors::kReaderEntitlement, value, sizeof value);
@@ -423,7 +444,7 @@ bool location_reader() {
 // read only, and only by a program entitled to it (EPERM for any other: an app gets where
 // it is from locationd, as the user lets it). The value: u32 count of fixes, u32 0, i64 age
 // in ms (since Android made the fix), then sensors::Fix. ENOENT before the first fix.
-Sys location_value(const uint64_t* a, bool blocking_wait, ThreadHost* th) {
+Sys location_value(const uint64_t* a, bool blocking_wait = false) {
   struct __attribute__((packed)) Value {
     uint32_t generation, zero;
     int64_t age_ms;
@@ -450,7 +471,7 @@ Sys location_value(const uint64_t* a, bool blocking_wait, ThreadHost* th) {
   uint32_t generation = 0;
   int64_t age_ms = 0;
   bool ok = blocking_wait
-                ? sensors::wait_location(seen_gen, timeout_ms, &v.fix, &generation, &age_ms, th)
+                ? sensors::wait_location(seen_gen, timeout_ms, &v.fix, &generation, &age_ms)
                 : sensors::location(&v.fix, &generation, &age_ms);
   if (!ok) return Sys::fail(blocking_wait ? d::EAGAIN_ : d::ENOENT_);
   v.generation = generation;
@@ -658,14 +679,13 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
   if (pid <= 0 || !proc::info_of_pid(pid, &info) || info.exited) return Sys::fail(d::EINVAL_);
   const proc::Cred& caller = proc::cred();
   if (caller.euid != 0 && info.cred.euid != caller.euid) return Sys::fail(d::EINVAL_);
-  char data[4 + path::kMax * 2 + 1];
+  char data[4 + path::kMax * 2 + 1] = {};
   if (!proc::path_of(pid, data + 4, path::kMax)) return Sys::fail(d::EINVAL_);
   int32_t argc = 1;
   memcpy(data, &argc, sizeof argc);
   size_t len = strlen(data + 4) + 1;
   memcpy(data + 4 + len, data + 4, len);
   uint64_t size = 4 + 2 * len + 1;
-  data[size - 1] = 0;
   if (!oldp) return copy_out(oldlenp, &size, sizeof size) ? Sys::ok() : Sys::fail(d::EFAULT_);
   uint64_t out_len = cap < size ? cap : size;
   if (!copy_out(oldp, data, out_len)) return Sys::fail(d::EFAULT_);
@@ -675,7 +695,7 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
 }  // namespace
 
 // sysctl(int* name, u_int namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
-Sys sysctl(Ctx& c, const uint64_t* a) {
+Sys sysctl(Ctx&, const uint64_t* a) {
   if (!g_boottime.sec) g_boottime.sec = time(nullptr) - 60;
   const int* name = reinterpret_cast<const int*>(a[0]);
   unsigned n = static_cast<unsigned>(a[1]);
@@ -690,6 +710,15 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     while (nl && nm[nl - 1] == 0) --nl;
     if (nl == sizeof(kProcCpuTypeName) - 1 && !memcmp(nm, kProcCpuTypeName, nl)) {
       return reply_oid(&kProcCpuType, sizeof kProcCpuType);
+    }
+    if (grades_cputype() && nl == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, nl)) {
+      if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
+      uint64_t len = sizeof kGradeCpuType, cap = 0;
+      if (a[2] && !copy_in(&cap, a[3], 8)) return Sys::fail(d::EFAULT_);
+      if (!copy_out(a[3], &len, 8)) return Sys::fail(d::EFAULT_);
+      if (!a[2]) return Sys::ok();
+      if (cap < len) return Sys::fail(d::ENOMEM_);
+      return copy_out(a[2], &kGradeCpuType, len) ? Sys::ok() : Sys::fail(d::EFAULT_);
     }
     if (nl == sizeof(kIfCountName) - 1 && !memcmp(nm, kIfCountName, nl)) {
       return reply_oid(kIfCountOid, sizeof kIfCountOid);
@@ -742,11 +771,12 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     return oid_meta(name[1], name + 2, n - 2, a[2], a[3]);
   if (n == 1 && name[0] == kResolve4Oid) return resolve4(a);
   if (n == 1 && name[0] == kDns4Oid) return dns4(a);
+  if (n == 1 && name[0] == kGradeCpuType && grades_cputype()) return grade_cputype(a[2], a[3], a[4], a[5]);
   if ((n == 1 || n == 2) && name[0] == kProcCpuType)
     return read_proc_cputype(n == 2 ? name[1] : proc::self_pid(), a[2], a[3], a[4]);
   if (n == 1 && name[0] == kMotionOid) return motion_value(a);
-  if (n == 1 && name[0] == kLocationOid) return location_value(a, false, c.th);
-  if (n == 1 && name[0] == kLocationWaitOid) return location_value(a, true, c.th);
+  if (n == 1 && name[0] == kLocationOid) return location_value(a, false);
+  if (n == 1 && name[0] == kLocationWaitOid) return location_value(a, true);
   if (n == 1 && name[0] >= kDynBase && name[0] < kDynBase + g_ndyn) {
     Dyn& dv = g_dyn[name[0] - kDynBase];
     if (a[4]) {
@@ -781,7 +811,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
 }
 
 // sysctlbyname(const char* name, size_t namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
-Sys sysctlbyname(Ctx& c, const uint64_t* a) {
+Sys sysctlbyname(Ctx&, const uint64_t* a) {
   if (!g_boottime.sec) g_boottime.sec = time(nullptr) - 60;
   const char* nm = reinterpret_cast<const char*>(a[0]);
   if (a[1] == sizeof(kIfCountName) - 1 && !memcmp(nm, kIfCountName, a[1]))
@@ -792,9 +822,11 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     return read_proc_cputype(proc::self_pid(), a[2], a[3], a[4]);
   if (a[1] == sizeof(kMotionName) - 1 && !memcmp(nm, kMotionName, a[1])) return motion_value(a);
   if (a[1] == sizeof(kLocationName) - 1 && !memcmp(nm, kLocationName, a[1]))
-    return location_value(a, false, c.th);
+    return location_value(a, false);
   if (a[1] == sizeof(kLocationWaitName) - 1 && !memcmp(nm, kLocationWaitName, a[1]))
-    return location_value(a, true, c.th);
+    return location_value(a, true);
+  if (grades_cputype() && a[1] == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, a[1]))
+    return grade_cputype(a[2], a[3], a[4], a[5]);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);
@@ -818,25 +850,6 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
   }
   if (a[4]) return Sys::ok();
   return read_value(*e, a[2], a[3]);
-}
-
-void init_boot_session_uuid() {
-  if (g_boot_session_uuid[0]) return;
-  uint8_t b[16]{};
-  if (getrandom(b, sizeof b, 0) != static_cast<ssize_t>(sizeof b)) {
-    struct timespec ts{};
-    clock_gettime(CLOCK_REALTIME, &ts);
-    uint64_t s1 = static_cast<uint64_t>(ts.tv_nsec) ^ (static_cast<uint64_t>(getpid()) << 32);
-    uint64_t s2 = static_cast<uint64_t>(ts.tv_sec) ^ 0x9e3779b97f4a7c15ULL;
-    memcpy(b, &s1, 8);
-    memcpy(b + 8, &s2, 8);
-  }
-  b[6] = static_cast<uint8_t>((b[6] & 0x0f) | 0x40);  // UUID version 4
-  b[8] = static_cast<uint8_t>((b[8] & 0x3f) | 0x80);  // RFC 4122 variant 1
-  snprintf(g_boot_session_uuid, sizeof g_boot_session_uuid,
-           "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
-           b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-           b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
 }
 
 }  // namespace idroid::trap

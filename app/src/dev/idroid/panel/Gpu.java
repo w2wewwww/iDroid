@@ -249,12 +249,15 @@ final class Gpu {
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
                 } else if (drawn != null) {
                     Collections.addAll(cmd, "--mode", drawn.mode());
+                } else if (device == Device.DUO) {
+                    Collections.addAll(cmd, "--mode", DuoDisplay.OUTER[0] + "x" + DuoDisplay.OUTER[1]);
                 } else if (device != Device.WATCH) {
                     int[] panel = panel(home);
                     if (panel != null)
                         Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
                 }
-                if (a.probe != Probe.SERVICES) Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so");
+                if (a.probe != Probe.SERVICES && device != Device.DUO)
+                    Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so");
                 String socket = newSocket(false);
                 cmd.add(socket);
                 long from = log.length();
