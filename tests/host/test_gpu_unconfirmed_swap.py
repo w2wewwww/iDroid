@@ -11,6 +11,13 @@ GPU = (ROOT / 'kernel/gpu.cpp').read_text()
 IOKIT = (ROOT / 'kernel/iokit.cpp').read_text()
 HOST = (ROOT / 'gpu/host/gpu-host.cpp').read_text()
 
+def normalize_iokit(source):
+    source = source.replace(
+        'bool present(int display, uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)',
+        'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
+    source = source.replace('  if (surface_id) g_display_surface[display].store(surface_id);\n', '')
+    return source.replace('  if (!shows(display)) return false;', '  if (false) return false;')
+
 
 def function(source, signature):
     start = source.index(signature)
@@ -25,11 +32,7 @@ def function(source, signature):
 def kernel_program(iokit):
     # Duo display routing keeps the implementation's leading display argument; the
     # fixture only exercises the same swap state machine, so normalize it away here.
-    iokit = iokit.replace(
-        'bool present(int display, uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)',
-        'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
-    iokit = iokit.replace('  if (surface_id) g_display_surface[display].store(surface_id);\n', '')
-    iokit = iokit.replace('  if (!shows(display)) return false;', '  if (false) return false;')
+    iokit = normalize_iokit(iokit)
     return (KERNEL_SETUP + function(GPU, 'gpulink::SwapResult swap_surface(') + KERNEL_END
             + function(iokit, 'bool front_lock(hostlink::Picture* out)')
             + function(iokit, 'void front_unlock()')
@@ -227,25 +230,27 @@ class UnconfirmedSwap(unittest.TestCase):
                          negative='an unconfirmed source must not become panel scanout')
 
     def test_recovery_before_front_retirement_is_detected(self):
-        original = function(IOKIT, 'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
+        source = normalize_iokit(IOKIT)
+        original = function(source, 'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
         calls = '      gpu::event_wait(w.name, w.value, kSwapWaitMs);\n      gpu::present_surface(0);\n'
         self.assertEqual(original.count(calls), 1)
         late = original.replace(calls, '', 1)
         marker = '      uint32_t old;\n'
         self.assertEqual(late.count(marker), 1)
         late = late.replace(marker, calls + marker, 1)
-        self.run_fixture(kernel_program(IOKIT.replace(original, late, 1)),
+        self.run_fixture(kernel_program(source.replace(original, late, 1)),
                          negative='front must be retired before every recovery RPC')
 
     def test_source_unheld_before_recovery_is_detected(self):
-        original = function(IOKIT, 'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
+        source = normalize_iokit(IOKIT)
+        original = function(source, 'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
         releases = '      if (old) iosurface::unhold(old);\n      if (changed) iosurface::unhold(surface_id);\n'
         self.assertEqual(original.count(releases), 1)
         early = original.replace(releases, '', 1)
         marker = '      gpu::event_wait(w.name, w.value, kSwapWaitMs);\n'
         self.assertEqual(early.count(marker), 1)
         early = early.replace(marker, releases + marker, 1)
-        self.run_fixture(kernel_program(IOKIT.replace(original, early, 1)),
+        self.run_fixture(kernel_program(source.replace(original, early, 1)),
                          negative='source holds must remain live through recovery RPCs')
 
     def test_host_hides_and_rejects_pre_hide_requests(self):
