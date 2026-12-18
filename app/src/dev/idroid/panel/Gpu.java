@@ -278,6 +278,7 @@ final class Gpu {
                             Log.w(TAG, "cannot refresh wallpaper thumbnails", e);
                         }
                     }
+                    boolean cam = enableCamera && !a.adapt;
                     if (a.probe == Probe.SERVICES)
                         return serviceOptions(home, socket, true, device == Device.PHONE && enableCamera);
                     List<String> o = options(c, home, socket, device, a, enableCamera);

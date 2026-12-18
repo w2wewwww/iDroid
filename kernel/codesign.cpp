@@ -22,6 +22,7 @@
 #include "path.h"
 #include "pidfd.h"
 #include "proc.h"
+#include "fairplay.h"
 #include "trap.h"
 
 #ifndef MADV_WIPEONFORK
@@ -400,6 +401,9 @@ Sys csops(Ctx&, const uint64_t* a, bool with_audit_token) {
                // CS_SIGNED so securityd/tccd still honor their signed entitlements without
                // granting Apple platform-binary privileges.
       uint32_t flags = codesign_parse::kCsBaseFlags | codesign_parse::kCsPlatformBinary;
+      if (fairplay::find_dyld_inject(gpath, nullptr) || getenv("IDROID_ALLOW_DYLD_INSERT")) {
+        flags = (flags & ~(0x800u | 0x2000u)) | 0x4u;
+      }
       if (!codesign_parse::is_system_binary_path(gpath)) {
         Hold lock(g_sig_mu);
         int open_err = 0;

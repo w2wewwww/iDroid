@@ -72,6 +72,7 @@ final class GuestFiles {
         // boot without it (off, or a safe boot) runs none of them.
         daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
                 device == Device.PHONE ? (islandFill ? "yes" : "no") : null);
+        AppleServicesEnabler.ensureEnabled(root);
         shallowFramebuffer(root);
         timeZone(root, device);
         registry(c, root);
