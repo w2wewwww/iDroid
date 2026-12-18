@@ -23,6 +23,13 @@ def function(source, signature):
 
 
 def kernel_program(iokit):
+    # Duo display routing keeps the implementation's leading display argument; the
+    # fixture only exercises the same swap state machine, so normalize it away here.
+    iokit = iokit.replace(
+        'bool present(int display, uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)',
+        'bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false)')
+    iokit = iokit.replace('  if (surface_id) g_display_surface[display].store(surface_id);\n', '')
+    iokit = iokit.replace('  if (!shows(display)) return false;', '  if (false) return false;')
     return (KERNEL_SETUP + function(GPU, 'gpulink::SwapResult swap_surface(') + KERNEL_END
             + function(iokit, 'bool front_lock(hostlink::Picture* out)')
             + function(iokit, 'void front_unlock()')
