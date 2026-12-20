@@ -211,7 +211,7 @@ diff --git a/crates/metal2vulkan/src/error/mod.rs b/crates/metal2vulkan/src/erro
 index 6c3e4606b2488a20e409d3ce230d7eff014ff47d..ca8567de7b929111937824aeff9f1bc9e1468598 100644
 --- a/crates/metal2vulkan/src/error/mod.rs
 +++ b/crates/metal2vulkan/src/error/mod.rs
-@@ -1023,9 +1023,9 @@ pub enum Feature {
+@@ -1026,9 +1026,9 @@ pub enum Feature {
      /// Metal's) set to a value whose effect the translation has not built: the property it names
      /// ([`PrivateRenderField`]). Metal's answer for each was measured; building it is open work.
      PrivateRenderState(PrivateRenderField),
