@@ -244,30 +244,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private int cursorX, cursorY, cursorW, cursorH, cursorPanelW, cursorPanelH;  // guarded by lock
     private boolean cursorVisible;  // guarded by lock
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /**
-     * Cosmetic only: on a phone, a cutout is a persistent overlay (CutoutView) above the panel, not
-     * part of its frame drawing, so it stays whatever the guest or the GPU layer draws. Island: a
-     * Dynamic-Island pill. Notch: iPhone 14's notch, hung from the panel's top edge. Portrait only.
-     * Sizes are fractions of the panel's width; the centre follows the camera hole when the window
-     * reports one in its top band (see punchHole()), else the middle of the panel.
-     */
-    static final String NOTCH_STYLE = "notch_style";  // "off", "island" or "notch"
-    static final int CUTOUT_OFF = 0, CUTOUT_ISLAND = 1, CUTOUT_NOTCH = 2;
-    // iPhone 14 Pro proportions: the island pill is ~378 x ~111 px on the 1179-px panel (32% x 9.4%
-    // of panel width), sitting just under the status bar. The notch is 485 x 101 px (41.5% x 8.6%).
-    static final float ISLAND_WIDTH_FRAC = 0.32f, ISLAND_HEIGHT_FRAC = 0.094f, ISLAND_MARGIN_FRAC = 0.03f;
-    static final float NOTCH_WIDTH_FRAC = 0.415f, NOTCH_HEIGHT_FRAC = 0.086f;  // iPhone 14: 485x101 px
-    static final float NOTCH_CORNER = 0.4f;  // bottom corner radius, a share of the notch's height; top corners square
-    private final SharedPreferences islandPrefs;
-    private final SharedPreferences.OnSharedPreferenceChangeListener islandChanged = (prefs, key) -> {
-        // The native iOS cutout owns this presentation on current builds.
-    };
-    private volatile int cutout;  // CUTOUT_*
-    private volatile int cutoutQuadrant;  // the panel's quarter-turns when islandPill was last laid out
-    private volatile float[] cachedHole;  // the camera hole, cached on the UI thread (layoutScreen runs off it)
-    private final RectF islandPill = new RectF();  // guarded by lock, in this view's coordinates, empty when off
-    private final Paint islandPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private CutoutView cutoutView;  // phone only: the overlay that carries islandPill above the panel
     static final String MAC_TRACKPAD = "mac_trackpad";
     private final SharedPreferences macTouchPrefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener macTouchChanged = (prefs, key) -> {
