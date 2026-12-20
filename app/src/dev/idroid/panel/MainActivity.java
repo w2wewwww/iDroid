@@ -944,7 +944,6 @@ public final class MainActivity extends Activity {
             return;
         }
         resumed = true;
-        refreshPowerState();
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncMacDisplay();
         followDuoFold();
@@ -1371,9 +1370,6 @@ public final class MainActivity extends Activity {
         link.stop();
         if (homeReady != null) homeReady.stop();
         if (macExternal != null) macExternal.stop();
-        hasSyncedRefresh = false;
-        powerSave = false;
-        thermalStatus = 0;
         link = new PanelLink(panel, this, gamepad);
         panel.setLink(link);
         super.onStop();

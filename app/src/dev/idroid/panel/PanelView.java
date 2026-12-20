@@ -260,7 +260,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     static final float NOTCH_CORNER = 0.4f;  // bottom corner radius, a share of the notch's height; top corners square
     private final SharedPreferences islandPrefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener islandChanged = (prefs, key) -> {
-        if (key == null || NOTCH_STYLE.equals(key)) refreshDynamicIsland(prefs);
+        // The native iOS cutout owns this presentation on current builds.
     };
     private volatile int cutout;  // CUTOUT_*
     private volatile int cutoutQuadrant;  // the panel's quarter-turns when islandPill was last laid out
@@ -324,6 +324,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (target != null) target.resyncOrientation();
         Runnable told = onOrientationResynced;
         if (told != null) told.run();
+    };
+    private final Runnable pendingRotationLayout = () -> {
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            layoutScreen(w, h);
+            draw();
+        }
     };
     private boolean ticking;           // main thread: a frame callback is pending
     private final Choreographer.FrameCallback tick = nanos -> {
@@ -730,7 +737,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** The panel's rectangle, centered in the view. */
     private void layoutScreen(int width, int height) {
-        int q = displayQuarterTurns(width, height);
+        int q = updateQuarterTurns(width, height);
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
         long hostSize = 0;  // the host's, where the layout is made for it
@@ -870,7 +877,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (link == null) return;
         for (int f = 0; f < MAX_FINGERS; f++) {
             if (pointerOfFinger[f] == -1 || pointerOfFinger[f] == SYNTHETIC) continue;
-            link.touch(now, f, PanelLink.CANCEL, fingerX[f], fingerY[f], touchMode != MacTouchMode.TOUCHSCREEN);
+            link.touch(now, f, PanelLink.CANCEL, fingerX[f], fingerY[f], relativeTouch);
             pointerOfFinger[f] = -1;
         }
         if (stylusPointerId >= 0) {
