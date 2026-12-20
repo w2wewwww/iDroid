@@ -6249,14 +6249,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           memcpy(obytes.data(), area_in, 8);
         } else if (selector == 12 && !scalars.empty()) {  // RequestPowerChange(on)
           const bool on = scalars[0] != 0;
-          g_panel_on->store(on, std::memory_order_release);
           ILOG(kMissing, "framebuffer: display %d power %d (pid %d)", display, on, getpid());
           display_power(display, on);
-          hostlink::power(on);
-          if (!on) {
-            swaps_blank();
-            if (identity::mac()) hostlink::cursor_pos(0, 0, 0, 0, kPanelWidth, kPanelHeight, false);
-          }
+          if (!on && display == 0 && identity::mac())
+            hostlink::cursor_pos(0, 0, 0, 0, kPanelWidth, kPanelHeight, false);
         } else if (selector == 55 && scalars.size() == 1 && scalars[0] == 9 && inband.size() == 72) {
           // IOMobileFramebufferSetMatrix(9, m): the matrix CoreBrightness ramps for Night Shift
           // and True Tone, nine S31.32 values, row-major, on linear RGB. The host applies it.

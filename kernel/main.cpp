@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // ikernel: runs one iOS program from the firmware root with this process as its kernel.
 //
@@ -61,8 +61,8 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--panel2 WxH] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... ";
-          "[--bluetooth-socket PATH] ";
+          "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--panel2 WxH] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
+          "[--bluetooth-socket PATH] "
           "[--scratch DIR] [--pacga-trap] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
           "[--gamepad SLOT VID PID FLAGS UUID NAME]... [--keyboard SLOT VID PID FLAGS UUID NAME]... [--mouse SLOT VID PID FLAGS UUID NAME]... "
           "[--avc-decoder] [--hevc-decoder] [--vp9-decoder] [--av1-decoder] "
@@ -270,7 +270,7 @@ int main(int argc, char** argv) {
   }
   if (display) {
     if (!identity::configure_display(display)) usage();
-    // 蜥・--panel 蜈ｱ逕ｨ譏ｾ遉ｺ譌ｶ蠎乗峩譁ｰ・碁∩蜈咲ｼｩ謾ｾ蜷惹ｻ堺ｸ頑冠蝗ｺ莉ｶ逧・次蟋句ｰｺ蟇ｸ縲・
+    // The display scale override also updates the panel size reported to the guest.
     const auto& phone = identity::get();
     iokit::g_panel_width = phone.panel_width;
     iokit::g_panel_height = phone.panel_height;

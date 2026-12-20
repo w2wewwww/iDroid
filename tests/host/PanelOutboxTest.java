@@ -80,6 +80,12 @@ public final class PanelOutboxTest {
         if (light.getInt() != SENSOR || light.getInt() != 6 || light.getFloat() != 95
                 || light.getFloat() != 100 || light.getFloat() != 109 || light.hasRemaining())
             throw new AssertionError("lost ambient light change behind motion backlog");
+        out.reading(311, PanelOutbox.HINGE, 45, 2, 0);
+        ByteBuffer hinge = drain(out);
+        time(hinge, 311);
+        if (hinge.getInt() != SENSOR || hinge.getInt() != PanelOutbox.HINGE || hinge.getFloat() != 45
+                || hinge.getFloat() != 2 || hinge.getFloat() != 0 || hinge.hasRemaining())
+            throw new AssertionError("lost hinge change behind motion backlog");
         for (int i = 0; i < 100; ++i) out.input.sample(400 + i, TOUCH).putInt(i).put(new byte[12]);
         for (int i = 0; i < 100;) {
             input = drain(out);
