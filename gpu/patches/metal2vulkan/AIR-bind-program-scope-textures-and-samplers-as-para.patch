@@ -208,7 +208,7 @@ index d3b0f9dc9baa76170fba0645b5235b5ceda1eea6..c99e13879c12e7f9112a5a36e9ffa10c
      /// Basis: metal-takes (an Apple M3 Max under macOS 27.0.1)
      ProgramScopeResource,
 diff --git a/crates/metal2vulkan/src/error/mod.rs b/crates/metal2vulkan/src/error/mod.rs
-index 6c3e4606b2488a20e409d3ce230d7eff014ff47d..ca8567de7b929111937824aeff9f1bc9e1468598 100644
+index a2d486874576b53aa891be35853bc1141a4c9d29..3ca3eac3b1e18a4ac2c6d5dbbb099852852c8364 100644
 --- a/crates/metal2vulkan/src/error/mod.rs
 +++ b/crates/metal2vulkan/src/error/mod.rs
 @@ -1026,9 +1026,9 @@ pub enum Feature {
