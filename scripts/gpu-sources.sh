@@ -157,7 +157,11 @@ same() {
     cmp -s "$tmp/same-a" "$tmp/same-b" || return 1
     while IFS= read -r f || [ -n "$f" ]; do
         [ -n "$f" ] || continue
-        cmp -s <(hunks < "$a/$f") <(hunks < "$b/$f") || return 1
+        if ! cmp -s <(hunks < "$a/$f") <(hunks < "$b/$f"); then
+            echo "gpu-sources.sh: hunk headers differ for $f" >&2
+            diff -u <(hunks < "$a/$f") <(hunks < "$b/$f") >&2 || true
+            return 1
+        fi
     done < "$tmp/same-a"
     return 0
 }
